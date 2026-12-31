@@ -11,14 +11,65 @@ entfernter Rechner hinterlegt, gehen die Aufrufe per SSH dorthin. Dann bleiben
 die Konten und Zugangsdaten an einer Stelle, und der Client braucht nur einen
 SSH-Schluessel.
 """
+import contextlib
 import json
 import os
 import shlex
 import subprocess
+import time
 
 from . import pfade, verbindung
 
 _TIMEOUT = 120
+
+try:
+    import fcntl
+except ImportError:                      # Windows: dort sperrt das System selbst
+    fcntl = None
+
+_WARTEN = 90          # hoechstens so lange auf den anderen Aufruf warten
+
+
+@contextlib.contextmanager
+def _reihe():
+    """himalaya-Aufrufe Prozess-uebergreifend in eine Warteschlange.
+
+    Das Desktop-Fenster (Port 8771) und der reine Dienst (Port 8770) laufen
+    getrennte Prozesse, und beide holen dieselben Postfaeler. Ohne diese Sperre
+    greifen sie gleichzeitig in dieselbe Ordner-Verwaltung — das Ergebnis war,
+    dass die Liste leer blieb. Ein Aufruf wartet also, bis der andere fertig
+    ist; nach 90 s wird lieber parallel weitergewartet als blockiert.
+    """
+    if fcntl is None:
+        yield
+        return
+    global _SPERRE
+    try:
+        if _SPERRE is None:
+            ordner = pfade.datenordner()
+            os.makedirs(ordner, exist_ok=True)
+            _SPERRE = open(os.path.join(ordner, "himalaya.lock"), "w")
+        ende = time.time() + _WARTEN
+        while True:
+            try:
+                fcntl.flock(_SPERRE, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() > ende:
+                    break
+                time.sleep(0.2)
+    except Exception:  # noqa: BLE001 — ohne Sperre ist mehr als mit Absturz
+        yield
+        return
+    try:
+        yield
+    finally:
+        try:
+            fcntl.flock(_SPERRE, fcntl.LOCK_UN)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 
 # SSH-Fehler sind fuer Endnutzer nicht selbsterklaerend. Uebersetzen, statt
 # den rohen stderr durchzureichen.
@@ -105,9 +156,10 @@ def json_aufruf(args, timeout=_TIMEOUT, stdin=None):
     die Oberflaeche immer etwas anzeigen kann.
     """
     try:
-        p = subprocess.run(befehlszeile(args, mit_json=True),
-                           capture_output=True, text=True,
-                           timeout=timeout, input=stdin)
+        with _reihe():
+            p = subprocess.run(befehlszeile(args, mit_json=True),
+                               capture_output=True, text=True,
+                               timeout=timeout, input=stdin)
         if p.returncode != 0:
             meldung = _ohne_ssh_rauschen(p.stderr or "") or _ohne_ssh_rauschen(p.stdout or "")
             return {"error": _lesbar(meldung[:400] or "himalaya ist fehlgeschlagen")}
@@ -123,9 +175,10 @@ def json_aufruf(args, timeout=_TIMEOUT, stdin=None):
 def roh_aufruf(args, timeout=_TIMEOUT, stdin=None):
     """himalaya ohne --json: fuer MIME, Rohmails und Menschenausgaben."""
     try:
-        p = subprocess.run(befehlszeile(args),
-                           capture_output=True, text=True,
-                           timeout=timeout, input=stdin)
+        with _reihe():
+            p = subprocess.run(befehlszeile(args),
+                               capture_output=True, text=True,
+                               timeout=timeout, input=stdin)
         return p.returncode, p.stdout or "", p.stderr or ""
     except subprocess.TimeoutExpired:
         return 1, "", "Zeitueberschreitung"

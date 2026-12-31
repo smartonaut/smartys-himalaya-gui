@@ -12,7 +12,9 @@ import tomllib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
-from . import demo, himalaya, konten, pfade, signaturen, uebersetzer, verbindung
+from . import (demo, himalaya, ki, konten, pfade, rechtschreibung, signaturen,
+                gruppen as mailgruppen, # Alias: in do_GET/do_POST lebt eine lokale Variable 'gruppen'
+                uebersetzer, verbindung)
 from .mime import kopf_entpacken, mail_html, mail_text, nachricht_bauen
 
 PORT = int(os.environ.get("SMARTYS_MAIL_PORT", "8770"))
@@ -61,6 +63,29 @@ def konten_je_gruppe():
     return ergebnis
 
 
+# --------------------------------------------------------------- Fenster holen
+#
+# Ein zweiter Start darf kein zweites Fenster erzeugen. Beide Fenster wuerden
+# gleichzeitig zu himalaya reden, und seit dem zweiten bleiben die Postfaeler
+# leer. Der zweite Start klopft hier an, das laufende Fenster holt den Wunsch
+# ab und rueckt nach vorn.
+_FENSTER_WUNSCH = False
+
+
+def fenster_wuenschen():
+    global _FENSTER_WUNSCH
+    _FENSTER_WUNSCH = True
+
+
+def fenster_abholen():
+    """Einmal True, wenn ein zweiter Start das Fenster verlangt hat."""
+    global _FENSTER_WUNSCH
+    if _FENSTER_WUNSCH:
+        _FENSTER_WUNSCH = False
+        return True
+    return False
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "SmartysHimalayaGUI"
 
@@ -94,6 +119,13 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001
             return self._json({"error": "ungueltige Anfrage"})
 
+        if pfad == "/api/fenster":
+            fenster_wuenschen()
+            return self._json({"ok": True,
+                               "meldung": "Das offene Fenster wird gezeigt."})
+        if pfad == "/api/gruppen":
+            return self._json(mailgruppen.speichern(d))
+
         if pfad == "/api/send":
             return self._senden_mail(d)
         if pfad == "/api/flag":
@@ -102,6 +134,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._loeschen(d)
         if pfad == "/api/uebersetzen":
             return self._uebersetzen(d)
+        if pfad == "/api/rechtschreibung":
+            return self._rechtschreibung_pruefen(d)
+        if pfad == "/api/rechtschreibung/lernen":
+            return self._rechtschreibung_lernen(d)
+        if pfad == "/api/rechtschreibung/vergessen":
+            return self._rechtschreibung_vergessen(d)
+        if pfad == "/api/rechtschreibung/vorschlaege":
+            return self._rechtschreibung_vorschlaege(d)
+        if pfad == "/api/ki":
+            return self._ki_speichern(d)
+        if pfad == "/api/ki/test":
+            return self._json(ki.testen())
+        if pfad == "/api/ki/modelle":
+            return self._json(ki.modelle())
+        if pfad == "/api/ki/schluessel":
+            return self._json(ki.schluessel_loeschen())
+        if pfad == "/api/ki/umformen":
+            return self._ki_umformen(d)
 
         if pfad == "/api/signatur":
             return self._signatur_setzen(d)
@@ -214,11 +264,75 @@ class Handler(BaseHTTPRequestHandler):
                      "echten Ordnernamen des Servers setzen."})
 
     def _uebersetzen(self, d):
-        ergebnis, fehler = uebersetzer.uebersetzen(
-            d.get("text") or "", (d.get("ziel") or "").strip() or None)
+        # uebersetzt wird immer mit der gewaehlten KI — hier faellt keine
+        # zweite Auswahl an, nur die Zielsprache darf pro Klick abweichen.
+        # Was tatsaechlich uebersetzt wurde, nicht was gespeichert ist: ein
+        # Klick mit anderer Zielsprache soll auch die andere nennen.
+        ziel = (d.get("ziel") or "").strip() or uebersetzer.einstellungen()["ziel"]
+        ergebnis, fehler = uebersetzer.uebersetzen(d.get("text") or "", ziel)
         if fehler:
             return self._json({"error": fehler})
-        return self._json({"uebersetzt": ergebnis})
+        return self._json({"uebersetzt": ergebnis, "ziel": ziel,
+                           "ki": uebersetzer.einstellungen()["name"]})
+
+    # ------------------------------------------------- Rechtschreibpruefung
+    def _pruef_einstellung(self):
+        """Was zum Pruefen vereinbart ist — aus verbindung.json."""
+        e = verbindung.laden()
+        sprachen = [s.strip() for s in (e.get("pruefung_sprachen") or "de").split(",")]
+        return {"modus": e.get("pruefung") or "buch",
+                "sprachen": [s for s in sprachen if s],
+                "lt_url": e.get("lt_url") or ""}
+
+    def _rechtschreibung_pruefen(self, d):
+        """Text auf Tippfehler und Grammatik pruefen.
+
+        Die Fundstellen kommen mit Position zurueck, damit die Oberflaeche sie
+        im Verfassen-Fenster unterstreichen kann. "gruendlich" stellt auf
+        Wunsch LanguageTool dazu — das kostet einen Gang nach aussen, wenn
+        keine eigene Adresse eingetragen ist, und bleibt darum per Knopfdruck.
+        """
+        text = d.get("text") or ""
+        e = self._pruef_einstellung()
+        modus = (d.get("modus") or e["modus"]).strip()
+        if modus == "aus" or not text.strip():
+            return self._json({"treffer": [], "geprueft": 0, "werkzeug": "",
+                               "sprachen": [], "warnungen": [], "aus": True})
+        ergebnis = rechtschreibung.pruefen(
+            text, sprachen=e["sprachen"] or None, modus=modus,
+            lt_url=e.get("lt_url") or "")
+        ergebnis["modus"] = modus
+        return self._json(ergebnis)
+
+    def _rechtschreibung_lernen(self, d):
+        """Ein Wort dauerhaft freigeben (Kunden-, Produkt- und Eigennamen)."""
+        fehler = rechtschreibung.lernen(d.get("wort") or "")
+        if fehler:
+            return self._json({"error": fehler})
+        return self._json({"ok": True, "gelernt": len(rechtschreibung.gelernte())})
+
+    def _rechtschreibung_vergessen(self, d):
+        return self._json(rechtschreibung.vergessen(d.get("wort") or ""))
+
+    def _rechtschreibung_vorschlaege(self, d):
+        e = self._pruef_einstellung()
+        return self._json({"vorschlaege": rechtschreibung.vorschlaege(
+            d.get("wort") or "", sprachen=e["sprachen"] or None)})
+
+    # ------------------------------------------------------------------- KI
+    def _ki_speichern(self, d):
+        return self._json(ki.speichern(
+            anbieter_neu=d.get("anbieter"), url_neu=d.get("url"),
+            modell_neu=d.get("modell"), stil_neu=d.get("stil"),
+            schluessel_neu=d.get("schluessel")))
+
+    def _ki_umformen(self, d):
+        """Text mit der gewaehlten KI umformulieren (oder ablehnen)."""
+        text, fehler = ki.umformen(d.get("text") or "", stil_id=d.get("stil"),
+                                   zusatz=d.get("zusatz") or "")
+        if fehler:
+            return self._json({"error": fehler})
+        return self._json({"text": text})
 
     def _signatur_setzen(self, d):
         gruppe = (d.get("gruppe") or "").strip()
@@ -299,6 +413,11 @@ class Handler(BaseHTTPRequestHandler):
         def w(name, vorgabe=""):
             return (q.get(name) or [vorgabe])[0]
 
+        # Startknopf-Frage: laeuft auf diesem Port schon unsere Oberflaeche?
+        if pfad == "/api/instanz":
+            return self._json({"app": "smartys-himalaya-gui",
+                               "pid": os.getpid()})
+
         # Logo als Bild ausliefern (Kopfzeile der Oberflaeche, Browser-Tab).
         # Gesucht wird im Paket: assets/icons neben dem Modul.
         if pfad in ("/icon.png", "/favicon.ico"):
@@ -320,12 +439,33 @@ class Handler(BaseHTTPRequestHandler):
             with open(datei, "rb") as f:
                 return self._sende(200, typ, f.read())
 
+        if pfad == "/api/gruppen":
+            # Absender-Gruppen der Liste (Name + Adressen), nur lokal gespeichert
+            return self._json(mailgruppen.laden())
+
         if pfad == "/api/verbindung":
             einstellung = verbindung.laden()
             # Kennwort/Token gibt es hier nicht — nur wo himalaya laeuft
             einstellung["himalaya_gefunden"] = os.path.exists(pfade.himalaya_binary()) or \
                 os.path.exists(pfade.himalaya_binary() + ".exe")
             return self._json(einstellung)
+
+        if pfad == "/api/rechtschreibung":
+            # Status geholt, nicht nur "ist an" — ohne Woerterbuch oder ohne
+            # Werkzeug sagt die Oberflaeche, was fehlt, statt still
+            # nichts zu tun.
+            e = self._pruef_einstellung()
+            stand = rechtschreibung.status(e["sprachen"] or None)
+            stand.update(modus=e["modus"], lt_url=e.get("lt_url") or "",
+                         sprachen_wunsch=e["sprachen"])
+            return self._json(stand)
+
+        if pfad == "/api/ki":
+            # Der API-Schluessel geht hier bewusst nicht raus — nur, dass
+            # einer gesetzt ist und welche vier Zeichen zuletzt dastehen.
+            return self._json({**ki.status(),
+                               "anbieter_liste": ki.anbieter_liste(),
+                               "stile": ki.stile_liste()})
 
         if pfad == "/api/accounts":
             if DEMO:
@@ -588,9 +728,45 @@ class Handler(BaseHTTPRequestHandler):
         return self.wfile.write(rohdaten)
 
 
+def _fremde_instanz(b, p):
+    """Laeuft auf diesem Port schon eine Oberflaeche?
+
+    Zwei Instanzen lesen dasselbe Postfach und behindern sich dabei — die
+    Mail-Liste blieb leer. Wer zu spaet kommt, sagt das klar, statt mit einer
+    Traceback-Spur ("Address already in use") zu enden und von systemd immer
+    wieder geweckt zu werden.
+    """
+    if b not in ("127.0.0.1", "localhost", ""):
+        return False
+    grund = f"http://{b}:{p}"
+    try:
+        with urllib.request.urlopen(grund + "/api/instanz", timeout=1.5) as a:
+            daten = json.loads(a.read().decode("utf-8"))
+    except Exception:  # noqa: BLE001 — kein /api/instanz heisst nicht "frei"
+        daten = {}
+    if daten.get("app") == "smartys-himalaya-gui":
+        print(f"Es laeuft bereits eine Oberflaeche auf {grund} "
+              f"(Prozess {daten.get('pid', '?')}) — dieser Start bleibt weg.")
+        return True
+    # Aeltere Staende kennen /api/instanz nicht. Wenn der Port aber unsere
+    # Seite ausliefert, ist er besetzt — dann lieber Klarheit statt Bind-Fehler.
+    try:
+        with urllib.request.urlopen(grund + "/", timeout=1.5) as a:
+            kopf = a.read(4096).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 — antwortet niemand, Port ist frei
+        return False
+    if "Smartys Himalaya" not in kopf:
+        return False
+    print(f"Auf {grund} antwortet eine aeltere Oberflaeche — dieser Start "
+          "bindet den Port nicht. Diese Version updaten und neu starten.")
+    return True
+
+
 def starten(port=None, bind=None):
     os.makedirs(DOWNLOAD_TMP, exist_ok=True)
     p = port or PORT
     b = bind or BIND
+    if _fremde_instanz(b, p):
+        return
     print(f"Smartys Himalaya GUI auf http://{b}:{p}")
     ThreadingHTTPServer((b, p), Handler).serve_forever()

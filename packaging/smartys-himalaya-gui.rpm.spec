@@ -8,7 +8,7 @@
 # Starter setzen den Pfad selbst. Damit laeuft ein und dasselbe Paket ueberall.
 
 Name:           smartys-himalaya-gui
-Version: 0.8.1
+Version: 0.8.9
 Release:        1%{?dist}
 Summary:        Grafische Oberflaeche fuer himalaya
 License:        MIT

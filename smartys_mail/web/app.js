@@ -11,58 +11,265 @@ function zeigeHinweis(text){
   clearTimeout(zeigeHinweis._t);
   zeigeHinweis._t=setTimeout(()=>{box.remove()},4200);
 }
+/* ------------------------------------------------------------- Pruefstand */
+/* Der Abschnitt "Rechtschreibpruefung" in den Einstellungen. Er sagt, was
+   gerade geprueft werden kann — ein Werkzeughinweis ist Nutzern lieber als ein
+   Feld, das stillschweigend nichts meldet. */
+function pruefBlock(){
+  const rs=window._rsStand||{};
+  const art=window._pruefArt||'buch';
+  const wollen=(window._pruefSprachen||'de,en').split(',');
+  const sprachen=(rs.vorhandene_sprachen||[]).map(s=>
+    '<label class="feld-kaesten-item">'+
+      '<input type="checkbox" class="vPruefSprache" value="'+esc(s.kuerzel)+'" '+
+      (wollen.indexOf(s.kuerzel)>=0?'checked':'')+'> '+esc(s.name)+'</label>').join('');
+  const stand=rs.bereit
+    ? t('Werkzeug: ')+esc(rs.werkzeug)+t(' · Wörterbücher: ')+
+      ((rs.sprachen||[]).map(s=>esc(s.name)).join(', ')||t('keine'))+
+      (rs.gelernt? ' · '+rs.gelernt+t(' gelernte Wörter'):'')
+    : esc(rs.hinweis||t('Kein Prüfwerkzeug gefunden.'));
+  return '    <h3 class="blockkopf">'+t('Rechtschreibprüfung')+
+      ' <span class="weg-badge '+(rs.bereit?'weg-drinnen':'weg-neutral')+'">'+
+      (rs.bereit?t('auf diesem Rechner'):t('kein Werkzeug'))+'</span></h3>\n'+
+    feldLabel('vPruefung','Prüfen mit')+
+    '    <select id="vPruefung">\n'+
+    '      <option value="buch"'+(art==='buch'?' selected':'')+'>'+t('Wörterbuch (offline)')+'</option>\n'+
+    '      <option value="beide"'+(art==='beide'?' selected':'')+'>'+t('Wörterbuch + LanguageTool')+'</option>\n'+
+    '      <option value="lt"'+(art==='lt'?' selected':'')+'>'+t('nur LanguageTool')+'</option>\n'+
+    '      <option value="aus"'+(art==='aus'?' selected':'')+'>'+t('keine Prüfung')+'</option>\n'+
+    '    </select>\n'+
+    (sprachen?feldGruppe('Wörterbücher'):'')+
+    '    <div class="feld-kaesten">'+(sprachen||
+      '<span class="feld-warn">'+t('Kein Wörterbuch installiert.')+'</span>')+'</div>\n'+
+    feldLabel('vLtUrl','LanguageTool-Adresse')+
+    '    <input id="vLtUrl" placeholder="'+t('leer = öffentlicher Dienst')+'" '+
+      'value="'+esc(window._ltUrl||'')+'">\n'+
+    '    <div class="feld-status'+(rs.bereit?' drinnen':' draussen')+'">'+stand+'</div>\n'+
+    '    <details class="klappst"><summary>'+t('Wie wird geprüft?')+'</summary>\n'+
+    '      <p>'+t('Ein Wort wird nur gemeldet, wenn es in allen angehakten Sprachen unbekannt ist — eine deutsche Mail mit englischen Kundennamen bleibt deshalb ruhig.')+'</p>\n'+
+    '      <p>'+t('Die Adresse leer zu lassen (die Vorgabe) fragt den kostenlosen öffentlichen Dienst; dabei verlässt der Text der Mail den Rechner. Eine eigene Adresse hält alles im Haus, LanguageTool läuft als kleines Programm auf dem Rechner.')+'</p>\n'+
+    '    </details>\n';
+}
+
+/* Der Abschnitt "KI" in den Einstellungen. Der Schluessel ist schreibend: was
+   gespeichert ist, wird nur maskiert gezeigt und kommt niemals in die
+   Oberflaeche zurueck. */
+/* Ob eine Adresse den Text das Haus verlaesst oder nicht, entscheidet die
+   ADRESSE — nicht der Dienst. Ein LibreTranslate auf 127.0.0.1 bleibt genauso
+   im Haus wie ein ollama, und ein ollama auf einem fremden Rechner geht raus.
+   Die beiden Einstellungsblocks reden deshalb mit derselben Zeile. */
+function bleibtImHaus(adresse){
+  const a = String(adresse||'').trim().toLowerCase();
+  if(!a) return false;
+  const host = (a.split('://')[1]||a).split('/')[0].split('?')[0].split(':')[0];
+  if(host==='localhost'||host==='::1'||host.startsWith('127.')) return true;
+  if(host.startsWith('192.168.')||host.startsWith('10.')) return true;
+  return /^172\.(1[6-9]|2[0-9]|3[01])\./.test(host);
+}
+/* Ein Modell, das auf ":cloud" oder "-cloud" endet, rechnet bei ollama auswaerts. */
+function modellWolke(name){
+  const n = String(name||'');
+  return n.endsWith(':cloud') || n.endsWith('-cloud');
+}
+/* Das Abzeichen an der Überschrift sagt in zwei Worten, wohin der Text geht.
+   Die Begründung gehört daneben, nicht zwischen die Felder. */
+function wegBadge(adresse, wolke, anbieter){
+  let k, x;
+  if(anbieter==='ohne'){ k='weg-neutral'; x=t('ohne KI'); }
+  else if(!String(adresse||'').trim()){ k='weg-neutral'; x=t('kein Ziel gesetzt'); }
+  else if(wolke && bleibtImHaus(adresse)){ k='weg-draussen'; x=t('Modell rechnet in der Cloud'); }
+  else if(bleibtImHaus(adresse)){ k='weg-drinnen'; x=t('bleibt im Haus'); }
+  else { k='weg-draussen'; x=t('geht nach außen'); }
+  return '<span class="weg-badge '+k+'">'+x+'</span>';
+}
+/* Die lange Fassung für die Statuszeile nach dem Prüfen. */
+function wegSatz(adresse, wolke, anbieter){
+  if(anbieter==='ohne') return t('Ohne KI wird nichts umformuliert und nichts übersetzt.');
+  if(!String(adresse||'').trim())
+    return t('Noch keine Adresse eingetragen — erst sie entscheidet, wohin der Text geht.');
+  if(wolke && bleibtImHaus(adresse))
+    return t('Die Adresse ist dein Rechner — aber das gewählte Modell rechnet bei ollama in der Cloud.');
+  return bleibtImHaus(adresse)
+    ? t('Diese Adresse ist dein eigener Rechner oder dein Netz: der Mailtext bleibt im Haus.')
+    : t('Diese Adresse ist ausserhalb: für jede KI-Anfrage verlässt der Mailtext den Rechner.');
+}
+function feldGruppe(text){
+  return '    <div class="feld-label">'+text+'</div>\n';
+}
+function feldLabel(id, text){
+  return '    <label class="feld-label" for="'+id+'">'+t(text)+'</label>\n';
+}
+function kiBlock(ki, ziel){
+  if(!ki) return '    <h3 class="blockkopf">'+t('KI — Umformulieren und Übersetzen')+'</h3>\n'+
+    '    <div class="hinweis" style="padding:0 0 8px;font-size:12px">\n'+
+    '      '+t('Die KI-Einstellung konnte nicht gelesen werden.')+'</div>\n';
+  window._kiStand=ki;
+  const opsi=(ki.anbieter_liste||[]).map(a=>'<option value="'+a.id+'"'+
+    (a.id===ki.anbieter?' selected':'')+'>'+esc(a.name)+'</option>').join('');
+  const stile=(ki.stile||[]).map(s=>'<option value="'+s.id+'"'+
+    (s.id===ki.stil?' selected':'')+'>'+esc(s.name)+'</option>').join('');
+  const sprachen=['Deutsch','Englisch','Französisch','Spanisch','Italienisch','Polnisch',
+    'Türkisch','Niederländisch','Russisch','Ukrainisch'];
+  const umgebung=((ki.anbieter_liste||[]).find(a=>a.id===ki.anbieter)||{}).schluessel_umgebung
+    || t('keine');
+  return '    <h3 class="blockkopf">'+t('KI — Umformulieren und Übersetzen')+
+      ' <span id="kiWeg">'+wegBadge(ki.url, ki.cloud, ki.anbieter)+'</span></h3>\n'+
+    feldLabel('vKiAnbieter','Anbieter')+
+    '    <select id="vKiAnbieter">'+opsi+'</select>\n'+
+    feldLabel('vKiUrl','Adresse')+
+    '    <input id="vKiUrl" placeholder="http://127.0.0.1:11434" value="'+esc(ki.url||'')+'">\n'+
+    feldLabel('vKiModell','Modell')+
+    '    <div class="feld-zeile">\n'+
+    '      <input id="vKiModell" placeholder="'+t('z.B. qwen3:8b')+'"'+
+      ' value="'+esc(ki.modell||'')+'">\n'+
+    '      <button type="button" onclick="kiModelleLaden()">'+t('Modelle laden')+'</button>\n'+
+    '      <button type="button" onclick="kiPruefen()">'+t('KI prüfen')+'</button>\n'+
+    '    </div>\n'+
+    '    <select id="kiModelle" style="display:none"></select>\n'+
+    feldLabel('vKiSchluessel','API-Schlüssel')+
+    '    <input id="vKiSchluessel" type="password" autocomplete="off" placeholder="'+
+      (ki.schluessel_kurz
+        ? t('gespeichert: ')+esc(ki.schluessel_kurz)+t(' — zum Behalten nichts tippen')
+        : t('nur wenn der Anbieter einen will'))+'">\n'+
+    '    <div class="feld-zeile feld-zwei">\n'+
+    '      <div>'+feldLabel('vKiStil','Tonart')+
+      '<select id="vKiStil">'+stile+'</select></div>\n'+
+    '      <div>'+feldLabel('vUebZiel','Übersetzen nach')+
+      '<select id="vUebZiel">'+sprachen.map(s=>'<option value="'+s+'"'+
+        ((ziel||'Deutsch')===s?' selected':'')+'>'+s+'</option>').join('')+'</select></div>\n'+
+    '    </div>\n'+
+    '    <div id="kiStatus" class="feld-status'+(ki.bereit?' drinnen':' draussen')+'">\n'+
+    '      '+esc(ki.hinweis||'')+(ki.bereit?'':(' · '+t('noch nicht einsatzbereit')))+'</div>\n'+
+    '    <details class="klappst"><summary>'+t('Wo landet mein Text?')+'</summary>\n'+
+    '      <p>'+t('Diese eine Auswahl gilt für beides: den Umformel-Knopf im Verfassen-Fenster und das Übersetzen einer Nachricht. Ohne KI wird nicht übersetzt, die Rechtschreibprüfung arbeitet trotzdem.')+'</p>\n'+
+    '      <p>'+t('Die Adresse entscheidet, nicht der Dienstname: 127.0.0.1, 10.x, 192.168.x und 172.16–31.x bedeuten „bleibt im Haus“, alles andere schickt den Mailtext hinaus.')+'</p>\n'+
+    '      <p>'+t('Ein Modell, das auf :cloud oder -cloud endet, rechnet bei ollama auswärts — auch wenn die Adresse dein eigener Rechner ist.')+'</p>\n'+
+    '      <p>'+t('Für Claude, ChatGPT oder Gemini zählt der Schlüssel aus dem Entwicklerkonto — das Abo auf der Webseite allein reicht nicht und wird getrennt abgerechnet. Der Schlüssel liegt nur auf diesem Rechner (Datei ki.json, nur für dich lesbar) und geht nie an die Oberfläche; er kann auch in einer Umgebungsvariable stehen:')+' <b>'+esc(umgebung)+'</b></p>\n'+
+    '    </details>\n';
+}
+/* Kleine Anfrage an den Dienst, damit man sieht, ob Adresse, Modell und
+   Schluessel wirklich zusammenpassen — antes Speichern, dann fragen. */
+async function kiPruefen(){
+  zeigeHinweis(t('KI wird geprüft…'));
+  try{
+    const r=await fetch('/api/ki/test',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:'{}'});
+    const d=await r.json();
+    kiEinstellung=null;
+    zeigeHinweis(d.meldung||(d.ok?t('Die KI antwortet'):t('Die KI antwortet nicht')));
+  }catch(e){zeigeHinweis(t('Fehler: ')+e)}
+}
+
+async function kiModelleLaden(){
+  const feld=document.getElementById('vKiModell'), liste=document.getElementById('kiModelle');
+  if(!feld||!liste) return;
+  // vorher speichern, damit die Modelle zum gewaehlten Anbieter gehören
+  await fetch('/api/ki',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({anbieter:document.getElementById('vKiAnbieter').value,
+      url:document.getElementById('vKiUrl').value.trim(),
+      modell:feld.value.trim()})});
+  const d=await (await fetch('/api/ki/modelle',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:'{}'})).json();
+  const alle=(d.modelle||[]).slice().sort((a,b)=>
+    (modellWolke(a)?1:0)-(modellWolke(b)?1:0)||a.localeCompare(b));
+  liste.innerHTML='<option value="">'+t('Modell auswählen')+' ('+alle.length+')</option>'+
+    alle.map(m=>'<option value="'+esc(m)+'">'+esc(m)+
+      (modellWolke(m)?' — '+t('rechnet in der Cloud'):'')+'</option>').join('');
+  liste.value='';
+  liste.style.display=alle.length?'block':'none';
+  // kiWegZeigen() lebt in einer anderen Funktion — ein input-Ereignis auf dem
+  // Feld macht dasselbe und ist an keine Reihenfolge beim Aufbau gebunden.
+  liste.onchange=()=>{ if(liste.value){ feld.value=liste.value;
+    feld.dispatchEvent(new Event('input')); } };
+  if(d.fehler) zeigeHinweis(d.fehler);
+  else zeigeHinweis(t('Modelle geladen: ')+alle.length);
+}
+
 async function verbindungEditor(){
   const box=document.getElementById('lesen');
-  const v=await hole('/api/verbindung');
+  // Verbindung, Pruefung und KI auf einmal holen — die Seite zeigt alles
+  // zusammen, damit nicht dreimal aufeinander gewartet werden muss.
+  const [v,rs,ki,gr]=await Promise.all([hole('/api/verbindung'),
+    hole('/api/rechtschreibung').catch(()=>null),
+    hole('/api/ki').catch(()=>null),
+    hole('/api/gruppen').catch(()=>null)]);
   const ssh=v.modus==='ssh';
+  // Was gepraft ist, brauchen die Bausteine unten — hier abgelegt, damit sie
+  // beim Bau der Seite nicht noch einmal geholt werden muss.
+  if(gr&&Array.isArray(gr.gruppen)) gruppenStand=gr;
+  window._rsStand=rs||{}; window._pruefArt=v.pruefung||'buch';
+  window._pruefSprachen=v.pruefung_sprachen||'de,en'; window._ltUrl=v.lt_url||'';
   box.innerHTML=ui('<h2>Wo läuft himalaya?</h2>'+
-    '<div class="hinweis" style="padding:0 0 14px">Die Oberfläche kann himalaya auf diesem '+
-    'Rechner benutzen — oder auf einem anderen, auf dem deine Postfächer eingerichtet sind. '+
-    'Im zweiten Fall bleiben die Zugangsdaten dort, und hier wird nur ein SSH-Zugang gebraucht.</div>'+
-    '<div class="verfassen" style="border-top:0;padding-top:0;max-width:560px">'+
-      '<label style="display:block;margin-bottom:6px;color:#a3b1c2;font-size:12.5px">'+
-        '<input type="radio" name="vmodus" value="lokal" '+(ssh?'':'checked')+'> Auf diesem Rechner</label>'+
-      '<label style="display:block;margin-bottom:12px;color:#a3b1c2;font-size:12.5px">'+
-        '<input type="radio" name="vmodus" value="ssh" '+(ssh?'checked':'')+'> Auf einem anderen Rechner (SSH)</label>'+
-      '<div id="sshFelder" style="display:'+(ssh?'block':'none')+'">'+
-        '<input id="vZiel" placeholder="benutzer@rechner, z.B. benutzer@192.0.2.10" value="'+esc(v.ssh_ziel||'')+'">'+
-        '<input id="vPfad" placeholder="Pfad zu himalaya dort (Standard: himalaya)" value="'+esc(v.himalaya_pfad||'himalaya')+'">'+
-        '<div class="hinweis" style="padding:6px 0 10px;font-size:12px">Der öffentliche SSH-Schlüssel '+
-          'dieses Rechners muss dort hinterlegt sein — sonst kommt keine Verbindung zustande.</div>'+
-      '</div>'+
-      '<label style="display:block;margin:14px 0 6px;color:#a3b1c2;font-size:12.5px">'+
-        '<input type="checkbox" id="vBilder" '+(v.bilder_laden?'checked':'')+'> '+
-        'Bilder aus Mails laden</label>'+
-      '<div class="hinweis" style="padding:0 0 12px;font-size:12px">Aus: fremde Bilder bleiben '+
-        'gesperrt. Ein eingebundenes Z&auml;hlpixel verr&auml;t dem Absender sonst, dass und wann '+
-        'du die Mail ge&ouml;ffnet hast — bei Newslettern passiert genau das.</div>'+
-      '<h3 style="margin:22px 0 8px;font-size:14px;color:#e8eef6">Übersetzer</h3>'+
-      '<div class="hinweis" style="padding:0 0 8px;font-size:12px">Damit lässt sich eine '+
-        'Nachricht auf Knopfdruck übersetzen. Ein lokales Sprachmodell (ollama) behält den '+
-        'Text auf dem Rechner; ein LibreTranslate-Dienst schickt ihn an den eingetragenen Server.</div>'+
-      '<select id="vUebDienst" style="width:100%;margin-bottom:8px">'+
-        '<option value=""'+(v.uebersetzer?'':' selected')+'>— aus —</option>'+
-        '<option value="ollama"'+(v.uebersetzer==='ollama'?' selected':'')+'>ollama (lokales Sprachmodell)</option>'+
-        '<option value="libretranslate"'+(v.uebersetzer==='libretranslate'?' selected':'')+'>LibreTranslate</option>'+
-      '</select>'+
-      '<input id="vUebUrl" placeholder="Adresse, z.B. http://127.0.0.1:11434" value="'+esc(v.uebersetzer_url||'')+'">'+
-      '<input id="vUebModell" placeholder="Modell (nur ollama), z.B. qwen2.5:7b" value="'+esc(v.uebersetzer_modell||'')+'">'+
-      '<select id="vUebZiel" style="width:100%;margin-bottom:8px">'+
-        ['Deutsch','Englisch','Französisch','Spanisch','Italienisch','Polnisch','Türkisch','Niederländisch']
-          .map(function(s){return '<option value="'+s+'"'+((v.uebersetzer_ziel||'Deutsch')===s?' selected':'')+'>'+s+'</option>'}).join('')+
-      '</select>'+
-      '<h3 style="margin:22px 0 8px;font-size:14px;color:#e8eef6">'+t('Sprache der Oberfläche')+'</h3>'+
-      '<select id="vSprache" style="width:100%;margin-bottom:8px">'+
-        '<option value="de"'+(hgIstEnglisch()?'':' selected')+'>Deutsch</option>'+
-        '<option value="en"'+(hgIstEnglisch()?' selected':'')+'>English</option>'+
-      '</select>'+
-      '<div class="senden-zeile"><button id="vSpeichern" onclick="verbindungSpeichern()">Speichern und prüfen</button>'+
-        '<span class="status" id="vStatus"></span></div>'+
+    '<div class="verfassen formular" style="border-top:0;padding-top:0">\n'+
+    feldGruppe('himalaya läuft')+
+    '    <label class="feld-kaesten-item"><input type="radio" name="vmodus" value="lokal" '+
+      (ssh?'':'checked')+'> Auf diesem Rechner</label>\n'+
+    '    <label class="feld-kaesten-item"><input type="radio" name="vmodus" value="ssh" '+
+      (ssh?'checked':'')+'> Auf einem anderen Rechner (SSH)</label>\n'+
+    '    <div id="sshFelder" style="display:'+(ssh?'block':'none')+'">\n'+
+    feldLabel('vZiel','SSH-Ziel')+
+    '      <input id="vZiel" placeholder="benutzer@rechner, z.B. benutzer@192.0.2.10" '+
+      'value="'+esc(v.ssh_ziel||'')+'">\n'+
+    feldLabel('vPfad','Pfad zu himalaya')+
+    '      <input id="vPfad" placeholder="himalaya" value="'+esc(v.himalaya_pfad||'himalaya')+'">\n'+
+    '      <details class="klappst"><summary>Welcher Schlüssel?</summary>\n'+
+    '        <p>Der öffentliche SSH-Schlüssel dieses Rechners muss dort hinterlegt sein — '+
+      'sonst kommt keine Verbindung zustande. Die Zugangsdaten zu den Postfächern bleiben '+
+      'dort, hier sind sie nie nötig.</p>\n'+
+    '      </details>\n'+
+    '    </div>\n'+
+    '    <label class="feld-kaesten-item"><input type="checkbox" id="vBilder" '+
+      (v.bilder_laden?'checked':'')+'> Bilder aus Mails laden</label>\n'+
+    '    <details class="klappst"><summary>Warum standardmäßig aus?</summary>\n'+
+    '      <p>Fremde Bilder bleiben gesperrt. Ein eingebundenes Zählpixel verrät dem Absender '+
+      'sonst, dass und wann du die Mail geöffnet hast — bei Newslettern passiert genau das.</p>\n'+
+    '    </details>\n'+
+    pruefBlock()+
+    kiBlock(ki, v.uebersetzer_ziel)+
+    gruppenBlock(gruppenStand)+
+    '<h3 class="blockkopf">'+t('Sprache der Oberfläche')+'</h3>\n'+
+    '<select id="vSprache">\n'+
+    '      <option value="de"'+(hgIstEnglisch()?'':' selected')+'>Deutsch</option>\n'+
+    '      <option value="en"'+(hgIstEnglisch()?' selected':'')+'>English</option>\n'+
+    '    </select>\n'+
+    '<div class="senden-zeile"><button id="vSpeichern" onclick="verbindungSpeichern()">Speichern und prüfen</button>'+
+      '<span class="status" id="vStatus"></span></div>\n'+
     '</div>');
   document.querySelectorAll('input[name=vmodus]').forEach(r=>{
     r.onchange=()=>{document.getElementById('sshFelder').style.display=
       (r.value==='ssh'&&r.checked)?'block':'none'};
   });
+  // Das Abzeichen folgt Adresse, Modell und Anbieter — sonst steht an der
+  // Ueberschrift die Aussage von vor dem letzten Tipp.
+  const kiWeg=document.getElementById('kiWeg'), kiUrlFeld=document.getElementById('vKiUrl'),
+        kiModellFeld=document.getElementById('vKiModell');
+  const kiWegZeigen=()=>{ if(!(kiWeg&&kiUrlFeld&&kiModellFeld)) return;
+    const aus=document.getElementById('vKiAnbieter');
+    kiWeg.innerHTML=wegBadge(kiUrlFeld.value, modellWolke(kiModellFeld.value),
+      ((aus&&aus.value)||(window._kiStand||{}).anbieter||''));
+  };
+  if(kiUrlFeld) kiUrlFeld.addEventListener('input', kiWegZeigen);
+  if(kiModellFeld) kiModellFeld.addEventListener('input', kiWegZeigen);
+  // Anbieterwechsel: Adresse und Modell auf dessen Vorgabe setzen, sonst
+  // sendet man beim naechsten Mal an die falsche Stelle.
+  const kiAus=document.getElementById('vKiAnbieter');
+  if(kiAus) kiAus.onchange=()=>{
+    const a=((window._kiStand||{}).anbieter_liste||[]).find(x=>x.id===kiAus.value);
+    if(!a) return;
+    document.getElementById('vKiUrl').value=a.url||'';
+    document.getElementById('vKiModell').value=a.modell||'';
+    const alteListe=document.getElementById('kiModelle');
+    if(alteListe){ alteListe.innerHTML=''; alteListe.style.display='none'; }
+    kiWegZeigen();
+    zeigeHinweis((a.hinweis||a.name)+' · '+wegSatz(a.url, /(-( |))?cloud$/i.test(a.modell||''), a.id));
+    // Die Liste des neuen Anbieters gleich holen: bei 140 Modellen raeat niemand,
+    // welcher Knopf sie zeigt. Ein leeres Schluesselfeld bedeutet nur „nichts
+    // Neues tippen“, der gespeicherte Schluessel des Anbieters bleibt in Kraft.
+    kiModelleLaden().catch(()=>{});
+  };
+  // Steht ein Anbieter bereit, die Modelliste gleich mitfuellen — sonst sieht
+  // der Nutzer ein leeres Feld und muss erst rausraten, welcher Knopf hilft.
+  if(ki && ki.bereit) kiModelleLaden().catch(()=>{});
 }
 async function verbindungSpeichern(){
   const st=document.getElementById('vStatus'),bt=document.getElementById('vSpeichern');
@@ -72,11 +279,30 @@ async function verbindungSpeichern(){
     body:JSON.stringify({modus:modus,
       ssh_ziel:document.getElementById('vZiel')?.value.trim()||'',
       bilder_laden: !!document.getElementById('vBilder')?.checked,
-      uebersetzer:document.getElementById('vUebDienst')?.value||'',
-      uebersetzer_url:document.getElementById('vUebUrl')?.value.trim()||'',
-      uebersetzer_modell:document.getElementById('vUebModell')?.value.trim()||'',
       uebersetzer_ziel:document.getElementById('vUebZiel')?.value.trim()||'Deutsch',
+      pruefung:document.getElementById('vPruefung')?.value||'buch',
+      pruefung_sprachen:Array.from(document.querySelectorAll('.vPruefSprache:checked'))
+        .map(c=>c.value).join(','),
+      lt_url:document.getElementById('vLtUrl')?.value.trim()||'',
       himalaya_pfad:document.getElementById('vPfad')?.value.trim()||'himalaya'})});
+  // Die KI-Einstellung liegt in ihrer eigenen Datei (Schluessel getrennt von
+  // der Verbindung) — hier gleich mit, damit ein Knopf genuegt.
+  const kiKnopf={anbieter:document.getElementById('vKiAnbieter')?.value,
+    url:document.getElementById('vKiUrl')?.value.trim()||'',
+    modell:document.getElementById('vKiModell')?.value.trim()||'',
+    stil:document.getElementById('vKiStil')?.value};
+  const schluesselFeld=document.getElementById('vKiSchluessel');
+  if(schluesselFeld&&schluesselFeld.value.trim()) kiKnopf.schluessel=schluesselFeld.value.trim();
+  await fetch('/api/ki',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(kiKnopf)}).catch(()=>null);
+  kiEinstellung=null;
+  // Gruppen gleich mit: sonst steht die Liste im Widerspruch zu dem, was
+  // gerade im Formular eingetragen ist.
+  const gruppenDaten=gruppenAusFormular();
+  const grAntwort=await fetch('/api/gruppen',{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(gruppenDaten)}).then(r=>r.json()).catch(()=>null);
+  if(grAntwort&&!grAntwort.error) gruppenStand=grAntwort;
   const d=await r.json();
   bt.disabled=false;
   const sprache=document.getElementById('vSprache');
@@ -86,7 +312,7 @@ async function verbindungSpeichern(){
     st.className='status ok';
     st.textContent=hgIstEnglisch()
       ?('Connected — '+d.konten+' account'+(d.konten===1?'':'s')+' found. Reloading…')
-      :('Verbunden — '+d.konten+' Konto'+(d.konten===1?'':'en')+' gefunden. Lade neu…');
+      :('Verbunden — '+d.konten+(d.konten===1?' Konto':' Konten')+' gefunden. Lade neu…');
     setTimeout(()=>{document.getElementById('kontenliste').innerHTML='lade…';ladeKonten()},1200);
   }else{
     st.className='status fehler';
@@ -393,15 +619,43 @@ async function waehleKonto(name,el){
 async function ladeListe(){
   document.getElementById('listenkopf').textContent=konto+' · '+ordner;
   const box=document.getElementById('liste');
-  box.querySelectorAll('.mail,.ladehinweis').forEach(m=>m.remove());
+  box.querySelectorAll('.mail,.ladehinweis,.trenner').forEach(m=>m.remove());
   const d=await hole('/api/list?account='+encodeURIComponent(konto)+
                      '&mailbox='+encodeURIComponent(ordner));
   if(d.error){box.insertAdjacentHTML('beforeend',ui(
     '<div class="hinweis ladehinweis">Fehler: '+esc(d.error)+'</div>'));return}
-  (d.envelopes||[]).forEach(e=>box.appendChild(mailZeile(e)));
-  if(!(d.envelopes||[]).length)
+  // 'linien' ist die duenne Linie unter jeder Mail. Wer sie ausmacht, trennt
+  // nur noch ueber die Gruppen.
+  box.classList.toggle('ohne-linien', !gruppenStand.linien);
+  const en=d.envelopes||[];
+  if(gruppenStand.an && (gruppenStand.gruppen||[]).length) gruppenListe(box,en);
+  else en.forEach(e=>box.appendChild(mailZeile(e)));
+  if(!en.length)
     box.insertAdjacentHTML('beforeend',ui('<div class="hinweis ladehinweis">Keine Nachrichten</div>'));
 }
+function gruppenListe(box,en){
+  // Gruppen in der Reihenfolge ihrer neuesten Mail, ohne Zuordnung zuletzt.
+  const koerbe={},neuste={};
+  en.forEach(e=>{
+    const abs=(e.from&&e.from[0])||{};
+    const g=gruppeDer(abs.email||'')||'__ohne__';
+    (koerbe[g]=koerbe[g]||[]).push(e);
+    const d=Date.parse(e.date)||0;
+    if(d>(neuste[g]||0)) neuste[g]=d;
+  });
+  const namen=Object.keys(koerbe).sort((a,b)=>
+    (a==='__ohne__')-(b==='__ohne__') || (neuste[b]||0)-(neuste[a]||0) ||
+    String(a).localeCompare(String(b),'de'));
+  namen.forEach(n=>{
+    if(n!=='__ohne__'||namen.length>1){
+      box.insertAdjacentHTML('beforeend',ui(
+        '<div class="trenner"><span>'+
+        esc(n==='__ohne__'?t('Ohne Gruppe'):n)+'</span><i>'+koerbe[n].length+'</i></div>'));
+    }
+    koerbe[n].forEach(e=>box.appendChild(mailZeile(e)));
+  });
+}
+
 const ORDNER_DE={'inbox':'Posteingang','sent':'Gesendet','sent items':'Gesendet',
  'sent messages':'Gesendet','drafts':'Entwürfe','trash':'Papierkorb',
  'deleted items':'Papierkorb','junk':'Spam','junk mail':'Spam','spam':'Spam',
@@ -474,6 +728,114 @@ function istGelesen(e){
     return n.indexOf('seen')>=0;
   });
 }
+/* ---- Absender-Gruppen -----------------------------------------------------
+   Der Nutzer steckt Adressen in Gruppen wie „Kunden" oder „Familie". Die Liste
+   zeigt die Mails gruppenweise und zieht zwischen zwei Gruppen eine Trennlinie.
+   „@firma.de" gilt fuer die ganze Domain, alles andere ist eine volle Adresse.
+   Die Zuordnung liegt in gruppen.json auf diesem Rechner — himalaya ruehrt sie
+   nicht an, Zugangsworte schon gar nicht. */
+let gruppenStand={an:true,gruppen:[]};
+
+async function gruppenLaden(){
+  const d=await hole('/api/gruppen').catch(()=>null);
+  if(d&&Array.isArray(d.gruppen)) gruppenStand=d;
+}
+
+function gruppeDer(adresse){
+  const a=(adresse||'').trim().toLowerCase();
+  if(!a) return '';
+  for(const g of (gruppenStand.gruppen||[])){
+    for(const m of (g.adressen||[])){
+      if(m.charAt(0)==='@' ? a.slice(-m.length)===m : a===m) return g.name;
+    }
+  }
+  return '';
+}
+
+function zuGruppen(gruppen,adresse,name){
+  // Dasselbe Spiel wie gruppen.zuordnen(): alte Zuordnung raus, neue rein.
+  const a=(adresse||'').trim().toLowerCase();
+  name=(name||'').trim();
+  const out=(gruppen||[]).map(g=>({name:g.name,adressen:(g.adressen||[]).filter(x=>x!==a)}));
+  if(name){
+    const treffer=out.filter(g=>g.name.toLowerCase()===name.toLowerCase())[0];
+    if(treffer) treffer.adressen.push(a);
+    else out.push({name:name,adressen:[a]});
+  }
+  return out.filter(g=>g.adressen.length);
+}
+
+async function gruppeZuteilen(adresse){
+  if(!adresse){alert(t('Diese Mail hat keine Absenderadresse'));return}
+  const bisher=gruppeDer(adresse);
+  const namen=(gruppenStand.gruppen||[]).map(g=>g.name);
+  const frage=t('Gruppe für')+' '+adresse+
+    (namen.length?' — '+t('vorhanden: ')+namen.join(', '):'');
+  const eingabe=prompt(frage,bisher||'');
+  if(eingabe===null) return;                 // abgebrochen, nichts veraendern
+  const antwort=await fetch('/api/gruppen',{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({an:gruppenStand.an,
+      gruppen:zuGruppen(gruppenStand.gruppen,adresse,eingabe)})})
+    .then(r=>r.json()).catch(()=>null);
+  if(!antwort||antwort.error){
+    alert(t('Fehler: Speichern nicht möglich'));return}
+  gruppenStand=antwort;
+  await ladeListe();
+  zeigeHinweis(eingabe.trim()
+    ? t('Zugeordnet: ')+adresse+' → '+eingabe.trim()
+    : t('Aus allen Gruppen genommen: ')+adresse);
+}
+
+function gruppenZeile(g){
+  return '      <div class="gruppe-zeile">\n'+
+    '        <input class="gName" placeholder="'+t('Name')+'" value="'+esc(g.name||'')+'">\n'+
+    '        <textarea class="gAdressen" rows="2" spellcheck="false" '+
+      'placeholder="kunde@firma.de&#10;@firma.de">'+esc((g.adressen||[]).join('\n'))+'</textarea>\n'+
+    '        <button type="button" class="gLoesch" title="'+t('Gruppe löschen')+'" '+
+      'onclick="gruppeLoeschen(this)">✕</button>\n'+
+    '      </div>\n';
+}
+
+function gruppenBlock(g){
+  const zeilen=(g.gruppen||[]).map(gruppenZeile).join('');
+  return '    <h3 class="blockkopf">'+t('Gruppen der Mail-Liste')+'</h3>\n'+
+    '    <label class="feld-kaesten-item"><input type="checkbox" id="gAn" '+
+      (g.an?'checked':'')+'> '+t('Mails nach Gruppen sortieren')+'</label>\n'+
+    '    <label class="feld-kaesten-item"><input type="checkbox" id="gLinien" '+
+      (g.linien?'checked':'')+'> '+t('Dünne Linie unter jeder Mail')+'</label>\n'+
+    '    <div id="gZeilen">\n'+zeilen+'    </div>\n'+
+    '    <div class="feld-zeile"><button type="button" onclick="gruppeHinzufuegen()">'+
+      t('Gruppe anlegen')+'</button></div>\n'+
+    '    <details class="klappst"><summary>'+t('Wie werden Adressen erkannt?')+'</summary>\n'+
+    '      <p>'+t('Eine Adresse genau, mit @ davor die ganze Domain: @firma.de zählt für alle bei firma.de. Die Zuordnung speichert nur dieser Rechner.')+'</p>\n'+
+    '    </details>\n';
+}
+
+function gruppeHinzufuegen(){
+  const box=document.getElementById('gZeilen');
+  if(!box) return;
+  box.insertAdjacentHTML('beforeend',gruppenZeile({name:'',adressen:[]}));
+  const letzte=box.lastElementChild;
+  if(letzte) letzte.querySelector('.gName').focus();
+}
+
+function gruppeLoeschen(knopf){
+  const zeile=knopf.closest('.gruppe-zeile');
+  if(zeile) zeile.remove();
+}
+
+function gruppenAusFormular(){
+  const an=document.getElementById('gAn');
+  const gruppen=Array.from(document.querySelectorAll('#gZeilen .gruppe-zeile')).map(z=>({
+    name:(z.querySelector('.gName')||{}).value?.trim()||'',
+    adressen:((z.querySelector('.gAdressen')||{}).value||'')
+      .split(/[\n,;]+/).map(s=>s.trim()).filter(Boolean)
+  })).filter(g=>g.name&&g.adressen.length);
+  const linien=document.getElementById('gLinien');
+  return {an:!!(an&&an.checked),linien:linien?linien.checked:true,gruppen:gruppen};
+}
+
 function mailZeile(e){
   const abs=(e.from&&e.from[0])||{};
   const name=(abs.name||'').trim();
@@ -489,6 +851,15 @@ function mailZeile(e){
     (name&&adresse?'<div class="adresse" title="'+esc(adresse)+'">'+esc(adresse)+'</div>':'')+
     '<div class="betreff">'+esc(e.subject||t('(ohne Betreff)'))+'</div>';
   div.onclick=()=>lese(e.id,div,e);
+  if(gruppenStand.an){
+    const chip=document.createElement('button');
+    const Name=gruppeDer(adresse);
+    chip.className='gruppen-chip'+(Name?' gesetzt':'');
+    chip.textContent=Name||('+'+t('Gruppe'));
+    chip.title=t('Absender einer Gruppe zuordnen');
+    chip.onclick=(ev)=>{ev.stopPropagation();gruppeZuteilen(adresse||name);};
+    div.appendChild(chip);
+  }
   return div;
 }
 async function lese(id,el,env){
@@ -550,10 +921,9 @@ function editorHtml(){
       '<button onmousedown="event.preventDefault();fmt(\'insertOrderedList\')" title="Nummerierung">1.</button>'+
       '<button onmousedown="event.preventDefault();linkEinfuegen()" title="Link">Link</button>'+
       '<button onmousedown="event.preventDefault();fmt(\'removeFormat\')" title="Formatierung entfernen">×</button>'+
-    '</div>'+
-    '<div id="editor" contenteditable="true" spellcheck="true" lang="de"></div>'+
-    '<div class="senden-zeile"><button id="sendenbtn" onclick="senden()">Senden</button>'+
-      '<span class="status" id="sendestatus"></span></div></div>');
+      '<span class="ts-kiel"></span>'+      '<button onmousedown="event.preventDefault();rsPruefen(false)" title="'+t('Rechtschreibung prüfen')+
+        '" id="rsKnopf">'+t('Rechtschreibung')+'</button>'+      '<button onmousedown="event.preventDefault();kiFeldOeffnen()" title="'+t('Text mit der gewählten KI umformulieren')+
+        '" id="kiKnopf">KI</button>'+    '</div>'+    '<div id="editor" contenteditable="true" spellcheck="false" lang="de"></div>'+    '<div id="rsFeld" class="rs-feld"></div>'+    '<div id="kiFeld" class="ki-feld" style="display:none"></div>'+    '<div class="senden-zeile"><button id="sendenbtn" onclick="senden()">Senden</button>'+      '<span class="status" id="sendestatus"></span></div></div>');
 }
 function fmt(b){document.getElementById('editor').focus();document.execCommand(b,false,null)}
 function fmtWert(b,w){document.getElementById('editor').focus();document.execCommand(b,false,w)}
@@ -579,15 +949,19 @@ async function oeffneEditor(v){
   document.getElementById('fBetreff').value=v.betreff||'';
   const ed=document.getElementById('editor');
   const sig=await sigFuer();
-  ed.innerHTML=(v.text||'')+(sig?('<div><br></div>'+sig):'');
+  // Die Signatur kommt in ein eigenes Feld: sie wird nicht mitgeprueft und
+  // nicht umformuliert — man schreibt sie nicht, und sie ist kein Text,
+  // den die KI anfassen darf.
+  ed.innerHTML=(v.text||'')+(sig?('<div class="signatur"><br>'+sig+'</div>'):'');
   ed.focus();
+  rsStart();
   bereich.scrollIntoView({behavior:'smooth',block:'start'});
 }
 function zitat(){
   const m=window._letzte||{};
   return '<p><br></p><p style="color:#888">'+t('----- Ursprüngliche Nachricht -----')+'<br>'+
     esc((m.from||'')+' · '+(m.date||'')).replace(/\n/g,'<br>')+'</p>'+
-    '<blockquote style="border-left:3px solid #ccc;margin-left:0;padding-left:10px;color:#555">'+
+    '<blockquote class="zitat" style="border-left:3px solid #ccc;margin-left:0;padding-left:10px;color:#555">'+
     esc((m.body||'').slice(0,4000)).replace(/\n/g,'<br>')+'</blockquote>';
 }
 function antworten(){
@@ -690,6 +1064,9 @@ async function senden(){
   const an=document.getElementById('fAn').value.trim();
   const cc=document.getElementById('fCc').value.trim();
   const betreff=document.getElementById('fBetreff').value.trim();
+  // Die Unterstreichungen der Rechtschreibpruefung sind Markierungen der
+  // Oberflaeche, kein Text — sie duerfen nie in der Mail landen.
+  rsEntfernen();
   const html=document.getElementById('editor').innerHTML;
   if(!an){st.className='status fehler';st.textContent=t('Empfänger fehlt');return}
   bt.disabled=true;st.className='status';st.textContent=t('sende…');
@@ -748,7 +1125,7 @@ document.getElementById('suche').addEventListener('input',e=>{
       box.insertAdjacentHTML('beforeend',ui('<div class="hinweis ladehinweis">Nichts gefunden</div>'));
   },450);
 });
-ladeKonten();
+gruppenLaden().then(()=>ladeKonten());
 
 /* ---------------------------------------------------------------
    Mailinhalt darstellen. Zwei Faelle:
@@ -831,7 +1208,8 @@ async function uebersetzen(){
     box.innerHTML='<div class="uebersetzung fehler">'+esc(d.error)+'</div>';
     return;
   }
-  box.innerHTML=ui('<div class="uebersetzung"><div class="ueberkopf">Übersetzung'+
+  box.innerHTML=ui('<div class="uebersetzung"><div class="ueberkopf">Übersetzung nach '+esc(d.ziel||'')+
+    ' · '+esc(d.ki||'')+
     '<button class="ueberschliessen" onclick="uebersetzungSchliessen()">schließen</button>'+
     '</div>')+'<pre>'+esc(d.uebersetzt||'')+'</pre></div>';
 }
@@ -938,4 +1316,348 @@ async function anhangVorschau(konto,id,ordner,teil,name){
   box.querySelector('.vorschau-schliessen').onclick=schliessen;
   document.addEventListener('keydown',taste);
   document.body.appendChild(box);
+}
+
+/* =========================================================================
+   Rechtschreibpruefung und KI beim Verfassen
+   -------------------------------------------------------------------------
+   Gemaess wird im Server (Modul rechtschreibung.py): dort sitzen die
+   Woerterbuecher, und ein Fund kommt mit seiner Position im Text zurueck.
+   Die Oberflaeche unterstreicht den Fund im Editor und bietet darunter die
+   Korrektur an — wie man es vom Textverarbeitung-Programm kennt.
+
+   Signatur und Zitatrechte bleiben aussen vor: fremden Text korrigiert man
+   nicht, und die eigene Signatur schreibt man nicht eben neu.
+
+   Das eingebaute Webkit-Nachschlagezeichen ist absichtlich aus
+   (spellcheck="false"): es wuerde nach eigenen, kaum beeinflussbaren
+   Woerterbuechern ein zweites, anderes Bild von der Mail malen.
+   ========================================================================= */
+let rsEinstellung=null, rsTimer=null, rsGruppen=[], kiEinstellung=null, kiNeu='';
+
+/* Editor-Inhalt als ebener Text, ohne Signatur und ohne Zitat.
+
+   Rueckgabe {text, stuecke} mit stuecke=[{knoten, start}] genau in der
+   Reihenfolge der Entstehung. Ueber diese Zuordnung bringen wir die
+   Positionen aus dem Server zurueck in den Editor. */
+function rsFlachtext(){
+  const ed=document.getElementById('editor');
+  if(!ed) return null;
+  const stuecke=[]; let text='';
+  const BLOCK={P:1,DIV:1,LI:1,UL:1,OL:1,TR:1,BLOCKQUOTE:1,PRE:1,
+               H1:1,H2:1,H3:1,H4:1,TABLE:1,HR:1,DT:1,DD:1};
+  const rand=()=>{ if(text && !/\n$/.test(text)) text+='\n'; };
+  function geh(knoten){
+    for(const kind of Array.from(knoten.childNodes)){
+      if(kind.nodeType===3){
+        if(!kind.nodeValue) continue;
+        stuecke.push({knoten:kind, start:text.length});
+        text+=kind.nodeValue;
+      }else if(kind.nodeType===1){
+        const k=kind.classList;
+        if(k&&(k.contains('signatur')||k.contains('zitat'))) continue;
+        if(kind.tagName==='STYLE'||kind.tagName==='SCRIPT') continue;
+        if(kind.tagName==='BR'){ rand(); continue; }
+        const block=BLOCK[kind.tagName];
+        if(block) rand();
+        geh(kind);
+        if(block) rand();
+      }
+    }
+  }
+  geh(ed);
+  return {text:text, stuecke:stuecke};
+}
+
+/* Markierungen wieder aufloesen — vor dem Senden und vor jeder neuen Pruefung. */
+function rsEntfernen(){
+  const ed=document.getElementById('editor'); if(!ed) return;
+  ed.querySelectorAll('span.rs-falsch').forEach(s=>{
+    while(s.firstChild) s.parentNode.insertBefore(s.firstChild,s);
+    s.remove();
+  });
+  [ed].concat(Array.from(ed.querySelectorAll('*'))).forEach(e=>{try{e.normalize()}catch(x){}});
+}
+
+/* Cursorstand als Zahl im ebenen Text, damit das Markieren ihn nicht verliert. */
+function rsCursor(){
+  const aus=document.getSelection();
+  if(!aus||!aus.rangeCount) return null;
+  const r=aus.getRangeAt(0), f=rsFlachtext();
+  if(!f) return null;
+  const zahl=(knoten,offset)=>{
+    for(const s of f.stuecke)
+      if(s.knoten===knoten)
+        return s.start+Math.min(offset,(knoten.nodeValue||'').length);
+    return -1;
+  };
+  return {an:zahl(r.startContainer,r.startOffset), ende:zahl(r.endContainer,r.endOffset)};
+}
+function rsCursorSetzen(p){
+  if(!p||p.an<0) return;
+  const f=rsFlachtext(); if(!f||!f.stuecke.length) return;
+  const stelle=pos=>{
+    pos=Math.max(0,pos);
+    for(const s of f.stuecke){
+      const laenge=(s.knoten.nodeValue||'').length;
+      if(pos<=s.start+laenge) return {knoten:s.knoten,offset:pos-s.start};
+    }
+    const l=f.stuecke[f.stuecke.length-1];
+    return {knoten:l.knoten,offset:(l.knoten.nodeValue||'').length};
+  };
+  const a=stelle(p.an), b=stelle(p.ende<0?p.an:p.ende);
+  try{
+    const r=document.createRange();
+    r.setStart(a.knoten,a.offset); r.setEnd(b.knoten,b.offset);
+    const aus=document.getSelection(); aus.removeAllRanges(); aus.addRange(r);
+  }catch(e){}
+}
+
+/* Fundstellen unterstreichen. Von hinten nach vorn, damit die Positionen der
+   vorhergehenden Funde gueltig bleiben, waehrend der Baum geteilt wird. */
+function rsMarkieren(treffer){
+  rsEntfernen();
+  const f=rsFlachtext(); if(!f) return;
+  const cursor=rsCursor();
+  (treffer||[]).slice().sort((x,y)=>y.offset-x.offset).forEach(t=>{
+    const von=t.offset, bis=Math.min(f.text.length,von+Math.max(1,t.laenge));
+    f.stuecke.forEach(s=>{
+      const laenge=(s.knoten.nodeValue||'').length;
+      const an=Math.max(von,s.start), ende=Math.min(bis,s.start+laenge);
+      if(ende<=an) return;
+      try{
+        const r=document.createRange();
+        r.setStart(s.knoten,an-s.start); r.setEnd(s.knoten,ende-s.start);
+        const span=document.createElement('span');
+        span.className='rs-falsch'+(t.art&&t.art!=='rechtschreibung'?' rs-grammatik':'');
+        span.dataset.wort=s.knoten.nodeValue.slice(an-s.start,ende-s.start);
+        span.title=t.meldung||'';
+        r.surroundContents(span);
+      }catch(e){}
+    });
+  });
+  rsCursorSetzen(cursor);
+}
+
+/* Pruefung anlaufen. gruendlich=true zieht zusaetzlich LanguageTool bei —
+   das kostet einen Weg nach aussen, wenn keine eigene Adresse eingetragen
+   ist, und bleibt deshalb am Knopf, nicht am Tastenanschlag. */
+async function rsPruefen(gruendlich){
+  const ed=document.getElementById('editor'); if(!ed) return;
+  const feld=document.getElementById('rsFeld');
+  if(!rsEinstellung) rsEinstellung=await hole('/api/rechtschreibung').catch(()=>null);
+  if(!rsEinstellung){
+    if(feld) feld.innerHTML=ui('<div class="rs-zeile rs-fehler">Die Pruefung ist nicht erreichbar.</div>');
+    return;
+  }
+  let art=rsEinstellung.modus||'buch';
+  // „beide" heisst: das Woerterbuch laeuft bei jedem Tipp mit, LanguageTool
+  // erst auf den Knopfdruck „gruendlich pruefen" — sonst wuerde bei jedem
+  // Halbsatz Text uebers Netz geschickt.
+  if(art==='beide' && !gruendlich) art='buch';
+  if(gruendlich && art==='buch') art='beide';
+  if(art==='aus'){
+    rsMarkieren([]);
+    if(feld) feld.innerHTML=ui('<div class="rs-zeile">Die Rechtschreibpruefung ist '+
+      'abgeschaltet — unter Einstellungen kann sie wieder angegangen werden.</div>');
+    return;
+  }
+  if(!rsEinstellung.bereit){
+    rsMarkieren([]);
+    if(feld) feld.innerHTML=ui('<div class="rs-zeile rs-warn">'+esc(rsEinstellung.hinweis||
+      'Kein Woerterbuch gefunden.')+'</div>');
+    return;
+  }
+  const f=rsFlachtext();
+  if(!f||!f.text.trim()){ rsMarkieren([]); if(feld) feld.innerHTML=''; return; }
+  if(feld) feld.innerHTML=ui('<div class="rs-zeile rs-wartend">'+
+    (gruendlich?t('gründlich prüfen')+'…':t('prüfe…'))+'</div>');
+  let d;
+  try{
+    const r=await fetch('/api/rechtschreibung',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({text:f.text,modus:art})});
+    d=await r.json();
+  }catch(e){
+    if(feld) feld.innerHTML='<div class="rs-zeile rs-fehler">'+esc(t('Fehler: ')+e)+'</div>';
+    return;
+  }
+  if(d.error){ rsMarkieren([]); if(feld) feld.innerHTML='<div class="rs-zeile rs-fehler">'+esc(d.error)+'</div>'; return; }
+  rsMarkieren(d.treffer||[]);
+  rsFeldZeigen(d);
+}
+
+/* Die Fundstellen unter dem Editor, eins nach dem andern, mit Vorschlaegen. */
+function rsFeldZeigen(d){
+  const feld=document.getElementById('rsFeld'); if(!feld) return;
+  if(!d){ feld.innerHTML=''; rsGruppen=[]; return; }
+  const warn=(d.warnungen||[]).map(w=>
+    '<div class="rs-zeile rs-warn">'+esc(w)+'</div>').join('');
+  const treffer=d.treffer||[];
+  if(!treffer.length){
+    rsGruppen=[];
+    feld.innerHTML=warn+ui('<div class="rs-zeile rs-ok">Nichts gefunden'+
+      (d.geprueft?(' — '+d.geprueft+' Wörter geprüft'):'')+'.</div>');
+    return;
+  }
+  // Dasselbe Wort mehrfach in der Mail ergibt eine Zeile mit Zahl.
+  const gruppen=[], index={};
+  treffer.forEach(t=>{
+    const schluessel=(t.wort||'')+'|'+(t.art||'');
+    if(index[schluessel]===undefined){
+      index[schluessel]=gruppen.length;
+      gruppen.push({wort:t.wort,art:t.art,meldung:t.meldung||'',
+                    vorschlaege:(t.vorschlaege||[]).slice(),anzahl:1});
+    }else{
+      const g=gruppen[index[schluessel]]; g.anzahl++;
+      (t.vorschlaege||[]).forEach(v=>{if(g.vorschlaege.indexOf(v)<0)g.vorschlaege.push(v)});
+    }
+  });
+  rsGruppen=gruppen;
+  let html=warn+'<div class="rs-kopf">'+ui('<b>'+gruppen.length+
+    (gruppen.length===1?' Fundstelle':' Fundstellen')+'</b>')+
+    '<span class="rs-werkzeug">'+esc(d.werkzeug||'')+'</span>'+
+    '<span class="ts-kiel"></span>'+
+    '<button onclick="rsPruefen(true)" title="'+t('auch Grammatik und Zeichensetzung prüfen')+
+      '">'+t('gründlich prüfen')+'</button>'+    '<button onclick="rsFeldZeigen(null)">'+t('schließen')+'</button></div>';
+  gruppen.forEach((g,i)=>{
+    const versuche=g.vorschlaege.slice(0,5).map((v,j)=>
+      '<button class="rs-vorschlag" onmousedown="event.preventDefault();rsErsetzen('+
+        i+','+j+')">'+esc(v)+'</button>').join('');
+    html+='<div class="rs-zeile rs-fund">'+
+      '<span class="rs-wort">'+esc(g.wort)+'</span>'+
+      (g.anzahl>1?'<span class="rs-anzahl">'+g.anzahl+'&times;</span>':'')+
+      '<span class="rs-meldung">'+esc(g.meldung)+'</span>'+      '<span class="rs-tun">'+(versuche||'<span class="rs-keine">'+t('kein Vorschlag')+'</span>')+        '<button class="rs-lernen" onmousedown="event.preventDefault();rsLernen('+i+
+        ')" title="'+t('Wort künftig nicht mehr melden')+'">'+t('lernen')+'</button>'+      '</span></div>';
+  });
+  feld.innerHTML=ui(html);
+}
+
+/* Korrektur uebernehmen: alle Funde dieses Wortes, dann neu pruefen. */
+function rsErsetzen(i,j){
+  const g=rsGruppen[i]; if(!g) return;
+  const neu=(g.vorschlaege||[])[j]; if(!neu) return;
+  const ed=document.getElementById('editor'); if(!ed) return;
+  let n=0;
+  ed.querySelectorAll('span.rs-falsch').forEach(s=>{
+    if(s.dataset.wort!==g.wort) return;
+    s.textContent=neu;
+    while(s.firstChild) s.parentNode.insertBefore(s.firstChild,s);
+    s.remove(); n++;
+  });
+  if(n) rsPruefen(false);
+  else zeigeHinweis(t('Wort nicht mehr gefunden'));
+}
+
+/* Ein Wort freigeben: Eigennamen, Kunden, Produkte. Kommt in die
+   eigene Liste neben der himalaya-Einstellung. */
+async function rsLernen(i){
+  const g=rsGruppen[i]; if(!g) return;
+  const r=await fetch('/api/rechtschreibung/lernen',{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({wort:g.wort})}).catch(()=>null);
+  if(!r) return zeigeHinweis(t('Fehler: Speichern nicht möglich'));
+  const d=await r.json();
+  if(d.error) return zeigeHinweis(t('Fehler: ')+d.error);
+  rsEinstellung=null;                 // Zahl der gelernten Woerter neu holen
+  rsPruefen(false);
+}
+
+/* Beim Tipfen: erst eine Weile warten, dann das Woerterbuch fragen. */
+function rsStart(){
+  const ed=document.getElementById('editor'); if(!ed) return;
+  ed.addEventListener('input',()=>{
+    clearTimeout(rsTimer);
+    rsTimer=setTimeout(()=>rsPruefen(false),1200);
+  });
+  ed.addEventListener('blur',()=>{clearTimeout(rsTimer);rsPruefen(false)});
+}
+
+/* -------------------------------------------------------------- KI */
+async function kiLaden(){
+  if(!kiEinstellung) kiEinstellung=await hole('/api/ki').catch(()=>null);
+  return kiEinstellung;
+}
+
+function kiFeldSchliessen(){
+  const feld=document.getElementById('kiFeld');
+  if(feld){feld.style.display='none';feld.innerHTML='';}
+  kiNeu='';
+}
+
+async function kiFeldOeffnen(){
+  const feld=document.getElementById('kiFeld'); if(!feld) return;
+  if(feld.style.display!=='none'&&feld.dataset.offen==='1') return kiFeldSchliessen();
+  const d=await kiLaden();
+  feld.style.display='block'; feld.dataset.offen='1';
+  if(!d){ feld.innerHTML=ui('<div class="rs-zeile rs-fehler">Die KI-Einstellung ist nicht erreichbar.</div>'); return; }
+  const stile=(d.stile||[]).map(s=>
+    '<button class="ki-stil" onmousedown="event.preventDefault();kiUmformen(\''+s.id+
+    '\')">'+esc(s.name)+'</button>').join('');
+  const fuss=d.ohne_ki
+    ? ui('<div class="rs-zeile">Es ist keine KI gewählt — Unter Einstellungen kann eines '+
+         'der lokalen Modelle oder ein Dienst wie Claude, ChatGPT oder Gemini eingetragen '+
+         'werden. Ohne KI arbeitet nur die Rechtschreibprüfung.</div>'+
+         '<div class="rs-tun"><button onclick="verbindungEditor()">'+t('Einstellungen öffnen')+
+         '</button></div>')
+    : (d.bereit
+        ? '<div class="rs-kopf"><b>'+esc(d.name)+'</b>'+
+          '<span class="rs-werkzeug">'+esc(d.modell||'')+'</span></div>'+stile+          '<input id="kiZusatz" placeholder="'+t('Zusatz, z.B. „bitte kürzer und ohne Fachwörter“')+'">'+          '<div class="rs-tun"><button onclick="kiUmformen(null)">'+t('umformulieren')+'</button>'+          '<button onclick="kiFeldSchliessen()">'+t('schließen')+'</button>'+          '<span class="status" id="kiStatus"></span></div>'
+        : ui('<div class="rs-zeile rs-warn">Gewählt ist: '+esc(d.name)+'. Fehlt noch ')+
+          (d.schluessel_noetig?ui(' ein API-Schlüssel')+
+            (d.schluessel_kurz?ui(' ('+esc(d.schluessel_kurz)+')'):ui('')):ui(' die Adresse oder das Modell'))+          ui('.</div><div class="rs-tun"><button onclick="verbindungEditor()">'+
+            t('Einstellungen öffnen')+'</button></div>'));
+  feld.innerHTML=ui(fuss);
+}
+
+async function kiUmformen(stil){
+  const feld=document.getElementById('kiFeld'); if(!feld) return;
+  const status=document.getElementById('kiStatus');
+  const d=await kiLaden();
+  if(!d||!d.bereit){ return kiFeldOeffnen(); }
+  const f=rsFlachtext();
+  if(!f||!f.text.trim()){ if(status) status.textContent=t('Es steht nichts im Text.'); return; }
+  if(status){status.className='status';status.textContent=t('die KI schreibt…');}
+  let antwort;
+  try{
+    const r=await fetch('/api/ki/umformen',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({text:f.text,stil:stil||d.stil,
+                           zusatz:(document.getElementById('kiZusatz')||{}).value||''})});
+    antwort=await r.json();
+  }catch(e){
+    if(status){status.className='status fehler';status.textContent=t('Fehler: ')+e;}
+    return;
+  }
+  if(antwort.error){
+    if(status){status.className='status fehler';status.textContent=antwort.error;}
+    return;
+  }
+  kiVorschau(f.text, antwort.text||'');
+}
+
+/* Vorher / nachher nebeneinander. Uebernommen wird erst auf Knopfdruck:
+   ein Modell, das man nicht erst gelesen hat, soll nicht in der Mail stehen. */
+function kiVorschau(alt,newText){
+  const feld=document.getElementById('kiFeld'); if(!feld) return;
+  kiNeu=newText;
+  const absaetze=s=>s.split(/\n{2,}/).map(x=>esc(x).replace(/\n/g,'<br>')).join('<br><br>');
+  feld.innerHTML=ui('<div class="rs-kopf"><b>Neuer Text</b><span class="rs-werkzeug">'+
+      t('erst lesen, dann übernehmen')+'</span></div>'+    '<div class="ki-vergleich"><div class="ki-alt">'+absaetze(alt)+'</div>'+    '<div class="ki-neu">'+absaetze(newText)+'</div></div>'+    '<div class="rs-tun"><button onclick="kiUebernehmen()">'+t('Übernehmen')+'</button>'+    '<button onclick="kiFeldSchliessen()">'+t('Verwerfen')+'</button>'+    '<button onclick="kiUmformen(null)">'+t('nochmal')+'</button></div>');
+}
+
+function kiUebernehmen(){
+  const ed=document.getElementById('editor'); if(!ed||!kiNeu) return;
+  // Signatur und Zitat bleiben stehen, der eigene Text wird ausgetauscht.
+  const halte=Array.from(ed.children).filter(k=>
+    k.classList&&(k.classList.contains('signatur')||k.classList.contains('zitat')));
+  const tmp=document.createElement('div');
+  tmp.innerHTML=kiNeu.split(/\n{2,}/).map(x=>
+    '<p>'+esc(x).replace(/\n/g,'<br>')+'</p>').join('');
+  ed.innerHTML='';
+  while(tmp.firstChild) ed.appendChild(tmp.firstChild);
+  halte.forEach(k=>ed.appendChild(k));
+  kiNeu='';
+  kiFeldSchliessen();
+  rsPruefen(false);
 }

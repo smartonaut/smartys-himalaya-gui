@@ -642,3 +642,181 @@ details summary:hover { color: var(--gold); }
 .vorschau-scan.offen { color: var(--gold); border-color: rgba(240,180,41,.5); }
 .anhang-warnung { margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--rand);
   color: var(--gold); font-size: 11.5px; }
+
+/* ---------------------------------------------------------------------
+   Rechtschreibpruefung und KI im Verfassen-Fenster
+   Der Wellenstrich unter einem falschen Wort ist die Wiedererkennung aus
+   dem Textverarbeitungsprogramm — darauf vertraut der Blick. Darunter die
+   Vorschlaege, damit man nicht raten muss.
+   --------------------------------------------------------------------- */
+#editor span.rs-falsch {
+  text-decoration: underline wavy var(--rot);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+  cursor: help;
+}
+/* Grammatik und Zeichensetzung sind keine Tippfehler — andere Farbe, damit
+   man sieht, worum es geht. */
+#editor span.rs-grammatik { text-decoration-color: var(--gold); }
+
+.rs-feld { margin-top: 10px; }
+.rs-kopf { display: flex; align-items: center; gap: 8px; font-size: 12.5px;
+  color: var(--text-leise); padding: 6px 0; border-bottom: 1px solid var(--rand); }
+.rs-kopf b { color: var(--text); }
+.rs-werkzeug { font-size: 11px; color: var(--text-sehr-leise); }
+.rs-zeile { font-size: 12.5px; padding: 5px 0; color: var(--text-leise); }
+.rs-ok { color: var(--gruen); }
+.rs-warn { color: var(--gold); }
+.rs-fehler { color: var(--rot); }
+.rs-wartend { color: var(--text-sehr-leise); }
+.rs-fund { display: flex; flex-wrap: wrap; align-items: baseline; gap: 7px;
+  padding: 7px 0; border-bottom: 1px solid var(--rand); }
+.rs-wort { color: var(--rot); font-weight: 600; }
+.rs-grammatik-wort { color: var(--gold); }
+.rs-anzahl { font-size: 11px; color: var(--text-sehr-leise); }
+.rs-meldung { color: var(--text-leise); font-size: 12px; flex: 1 1 200px; }
+.rs-tun { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.rs-vorschlag { padding: 2px 9px; font-size: 12.5px; border-radius: var(--radius-klein);
+  border: 1px solid var(--rand-hell); background: var(--bg-karte); color: var(--text);
+  cursor: pointer; transition: border-color var(--wechsel), background var(--wechsel); }
+.rs-vorschlag:hover { border-color: var(--gold); background: var(--bg-hover); }
+.rs-lernen { padding: 2px 8px; font-size: 11.5px; border-radius: var(--radius-klein);
+  border: 1px dashed var(--rand-hell); background: none; color: var(--text-sehr-leise);
+  cursor: pointer; }
+.rs-lernen:hover { color: var(--text-leise); border-color: var(--text-sehr-leise); }
+.rs-keine { font-size: 11.5px; color: var(--text-sehr-leise); font-style: italic; }
+
+/* Der KI-Bereich: Knopfe fuer die Tonart, dazu Vorher/Nachher. */
+.ki-feld { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--rand);
+  border-radius: var(--radius-klein); background: var(--bg-spalte); }
+.ki-feld input { width: 100%; margin: 8px 0; }
+.ki-stil { margin: 2px 5px 2px 0; padding: 4px 11px; font-size: 12.5px;
+  border-radius: 999px; border: 1px solid var(--rand-hell); background: var(--bg-karte);
+  color: var(--text); cursor: pointer; transition: all var(--wechsel); }
+.ki-stil:hover { border-color: var(--gold); color: var(--gold); }
+.ki-vergleich { display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  margin: 10px 0; font-size: 12.5px; }
+.ki-alt, .ki-neu { padding: 9px 11px; border-radius: var(--radius-klein);
+  border: 1px solid var(--rand); max-height: 260px; overflow: auto; }
+.ki-alt { color: var(--text-sehr-leise); background: var(--bg); }
+.ki-neu { color: var(--text); background: var(--bg-karte); border-color: var(--gold-leise); }
+@media (max-width: 780px) { .ki-vergleich { grid-template-columns: 1fr; } }
+
+/* Rechts buendiger Platzhalter in der Werkzeugleiste */
+.ts-kiel { flex: 1 1 auto; }
+
+/* ------------------------------------------------- Einstellungs-Formular */
+/* Vorher: nur Textfelder sahen nach der Oberfläche aus, select und button nach
+   nacktem Browser, und zwischen den Absätzen fehlte der Rhythmus. */
+.formular { max-width: 620px; padding-bottom: 34px; }
+.formular .feld-label { display: block; font-size: 11px; font-weight: 600;
+  letter-spacing: .07em; text-transform: uppercase; color: var(--text-leise);
+  margin: 18px 0 6px; }
+.formular input[type=text], .formular input[type=password], .formular input:not([type]),
+.formular select, .formular textarea {
+  display: block; width: 100%; padding: 9px 12px; margin: 0;
+  background: var(--bg-karte); border: 1px solid var(--rand-hell);
+  border-radius: var(--radius-klein); color: var(--text);
+  font: 13px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif;
+  outline: none; transition: border-color var(--wechsel), background var(--wechsel); }
+.formular select { appearance: none; -webkit-appearance: none; padding-right: 32px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-leise) 50%),
+    linear-gradient(135deg, var(--text-leise) 50%, transparent 50%);
+  background-position: calc(100% - 17px) 55%, calc(100% - 12px) 55%;
+  background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; cursor: pointer; }
+.formular select option { background: var(--bg-karte); color: var(--text); }
+.formular input:focus, .formular select:focus, .formular textarea:focus {
+  border-color: var(--gold); background: var(--bg-hover); }
+.formular input::placeholder, .formular textarea::placeholder { color: var(--text-sehr-leise); }
+.formular .senden-zeile { margin-top: 28px; }
+
+/* Ueberschrift mit Trennlinie und dem Abzeichen rechts daneben */
+.formular .blockkopf { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 34px 0 2px; padding-top: 24px; border-top: 1px solid var(--rand);
+  font-size: 14.5px; font-weight: 600; letter-spacing: .01em; color: var(--text); }
+.formular .blockkopf:first-of-type { margin-top: 6px; padding-top: 0; border-top: 0; }
+.weg-badge { font-size: 11px; font-weight: 500; letter-spacing: .02em; padding: 3px 10px;
+  border-radius: 999px; border: 1px solid var(--rand-hell); background: var(--bg-karte);
+  color: var(--text-leise); white-space: nowrap; }
+.weg-drinnen { color: var(--gruen); border-color: rgba(63,185,80,.4); background: rgba(63,185,80,.09); }
+.weg-draussen { color: #ff9d5c; border-color: rgba(255,157,92,.4); background: rgba(255,157,92,.09); }
+
+/* Modell plus Knöpfe in einer Zeile, Tonart und Zielsprache nebeneinander */
+.feld-zeile { display: flex; gap: 10px; align-items: flex-end; }
+.feld-zeile > input, .feld-zeile > select { flex: 1 1 auto; min-width: 0; }
+.feld-zeile > button { flex: 0 0 auto; white-space: nowrap; padding: 9px 13px;
+  font-size: 12.5px; font-family: inherit; background: var(--bg-karte);
+  color: var(--text-leise); border: 1px solid var(--rand-hell);
+  border-radius: var(--radius-klein); cursor: pointer; transition: all var(--wechsel); }
+.feld-zeile > button:hover { color: var(--gold); border-color: var(--gold); }
+.feld-zwei { align-items: flex-start; gap: 16px; margin-top: 18px; }
+.feld-zwei > div { flex: 1 1 0; min-width: 0; }
+.feld-zwei > div > .feld-label { margin-top: 0; }
+
+.feld-kaesten { margin: 12px 0 0; }
+.feld-kaesten-item { display: block; margin: 0 0 7px; font-size: 13px;
+  color: var(--text); cursor: pointer; }
+.feld-kaesten-item:active { color: var(--gold); }
+.feld-kaesten-item input { width: auto; margin: 0 9px 0 0; accent-color: var(--gold);
+  vertical-align: -1px; transform: scale(1.18); transform-origin: left center; }
+.feld-kaesten-item:hover { color: var(--text); }
+.feld-warn { font-size: 12px; color: #ff9d5c; }
+.feld-status { font-size: 12px; line-height: 1.5; color: var(--text-leise); margin: 14px 0 0; }
+.feld-status.drinnen { color: var(--gruen); }
+.feld-status.draussen { color: #ff9d5c; }
+
+/* Erklaerungstext: ein Knopf, kein Textberg zwischen den Feldern */
+.klappst { margin-top: 16px; border: 1px solid var(--rand);
+  border-radius: var(--radius-klein); background: var(--bg-spalte); }
+.klappst > summary { cursor: pointer; padding: 9px 13px; font-size: 12.5px;
+  color: var(--text-leise); list-style: none; }
+.klappst > summary::-webkit-details-marker { display: none; }
+.klappst > summary::before { content: "+"; display: inline-block; width: 14px;
+  color: var(--text-sehr-leise); }
+.klappst[open] > summary::before { content: "−"; }
+.klappst > summary:hover { color: var(--gold); }
+.klappst[open] > summary { border-bottom: 1px solid var(--rand); }
+.klappst p { margin: 0; padding: 11px 13px 0; font-size: 12.5px; line-height: 1.65;
+  color: var(--text-leise); }
+.klappst p:last-child { padding-bottom: 12px; }
+.klappst p b { color: var(--text); font-weight: 600; }
+
+/* ---- Absender-Gruppen in der Mail-Liste -------------------------------- */
+/* Trennlinie zwischen zwei Gruppen: der Strich ist die Antwort auf "wo hoert
+   die eine Gruppe auf". */
+.trenner {
+  display: flex; align-items: center; gap: 8px;
+  margin: 12px 2px 5px;
+  color: var(--text-leise);
+  font-size: 11px; letter-spacing: .07em; text-transform: uppercase;
+}
+.trenner::before, .trenner::after {
+  content: ""; flex: 1; border-top: 1px dashed var(--rand-hell);
+}
+.trenner span { white-space: nowrap; }
+.trenner i { font-style: normal; color: var(--text-sehr-leise); }
+
+/* Der Zuweisungs-Knopf sitzt in der Zeile, aber nicht im Weg. */
+.mail { position: relative; }
+.gruppen-chip {
+  position: absolute; right: 8px; bottom: 5px;
+  padding: 1px 7px;
+  font-size: 11px; line-height: 1.5;
+  color: var(--text-leise);
+  background: var(--bg-karte);
+  border: 1px dashed var(--rand-hell); border-radius: 999px;
+  opacity: 0; transition: opacity var(--wechsel);
+}
+.mail:hover .gruppen-chip, .mail.aktiv .gruppen-chip { opacity: 1; }
+.gruppen-chip:hover { color: var(--gold); border-color: var(--gold); }
+.gruppen-chip.gesetzt { border-style: solid; color: var(--text); }
+
+/* Gruppen im Einstellungsformular */
+.gruppe-zeile {
+  display: grid; grid-template-columns: 1fr 2fr auto;
+  gap: 8px; align-items: start; margin-bottom: 8px;
+}
+.gruppe-zeile textarea { min-height: 54px; resize: vertical; }
+.gruppe-zeile .gLoesch { align-self: center; padding: 6px 9px; }
+/* Ohne Linien unter den Zeilen: dann trennen nur noch die Gruppen. */
+#liste.ohne-linien .mail { border-bottom: none; }

@@ -50,6 +50,21 @@ einem Mailserver.**
   Listen, Links
 - **Signaturen je Kontogruppe** — eine Signatur für alle `firma-*`-Postfächer,
   Ausnahmen pro Konto möglich
+- **Rechtschreibprüfung beim Schreiben** — wellig unterstrichen wie im
+  Textverarbeitungsprogramm, Vorschläge unter dem Text, ein Wort learnbar.
+  mehrsprachig: gemeldet wird nur, was in allen gewählten Sprachen unbekannt
+  ist. Rein lokal (enchant-2, hunspell oder aspell), Signatur und Zitate bleiben
+  unberührt
+- **Grammatik optional** über LanguageTool — auf Zuruf, mit eigener Adresse oder
+  dem öffentlichen Dienst (dann verlässt der Text den Rechner)
+- **KI-Knopf im Verfassen-Fenster** — umformuliert in gewählter Tonart
+  (glätten, freundlich, sachlich, kurz, formell, „du") plus freier
+  Zusatzanweisung; Ergebnis erst in der Vorher/Nachher-Ansicht, übernommen per
+  Knopfdruck. Wählbar: ollama, LM Studio, Abacus AI, Alibaba (Token-Plan),
+  ChatGPT, Claude, Gemini, OpenRouter, eigene Adresse — oder ohne KI, dann
+  arbeitet nur die Rechtschreibprüfung. Der Schlüssel liegt pro Anbieter in
+  `ki.json` (nur für dich lesbar) und verlässt den Rechner nie Richtung
+  Oberfläche
 - **Suche** über Betreff und Absender
 - **Konten anlegen** direkt in der Oberfläche, mit Anbieter-Erkennung für
   Gmail, GMX, WEB.DE, T-Online, Outlook, Yahoo, IONOS, Posteo, Mailbox.org
@@ -199,6 +214,32 @@ Liegen in `signaturen.json` neben dem Programm (Pfad über
 
 Die Gruppe eines Kontos ist der Teil vor dem ersten Bindestrich:
 `firma-buchhaltung` gehört zu `firma`.
+
+### Rechtschreibung und KI
+
+Die Prüfung braucht ein Wörterbuch-Werkzeug auf dem Rechner — `enchant-2`,
+`hunspell` oder `aspell`, dazu die Sprachdateien:
+
+```bash
+sudo apt install enchant-2 hunspell-de-de hunspell-en-us   # Debian/Ubuntu
+sudo dnf install enchant-2 hunspell-de hunspell-en         # Fedora
+```
+
+Fehlt beides, sagt die Oberfläche es offen unter *Einstellungen →
+Rechtschreibprüfung*, statt still nichts zu tun.
+
+Was gewählt ist, liegt getrennt von der himalaya-Konfiguration:
+
+- `~/.config/smartys-himalaya-gui/verbindung.json` — `pruefung`
+  (`aus`, `buch`, `lt`, `beide`), `pruefung_sprachen` (`de,en`), `lt_url`
+- `~/.config/smartys-himalaya-gui/ki.json` — Anbieter, Adresse, Modell,
+  Tonart und API-Schlüssel (Datei mit Rechten 0600)
+- `~/.config/smartys-himalaya-gui/woerterbuch.txt` — die gelernten Wörter
+
+Ein Schlüssel aus der Umgebung wird bevorzugt, wenn die Datei leer ist:
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
+`OPENROUTER_API_KEY`. Nach außen (Browser, API, Protokoll) geht nie der
+Schlüssel, nur dass einer gesetzt ist und welche vier Zeichen zuletzt stehen.
 
 ### Umgebungsvariablen
 

@@ -75,6 +75,22 @@ def _mit_pywebview(url, titel):
         except Exception:  # noqa: BLE001
             pass
 
+    def fenster_wunsch():
+        # Gleiches Spiel wie im GTK-Fenster: zweiter Start -> dieses nach vorn.
+        while True:
+            time.sleep(0.25)
+            try:
+                if server.fenster_abholen():
+                    for methode in ("restore", "show", "focus"):
+                        try:
+                            getattr(fenster, methode)()
+                        except Exception:  # noqa: BLE001 — nicht jede Fassung
+                            continue
+            except Exception:  # noqa: BLE001 — der Wunsch ist Beiwerk
+                pass
+
+    threading.Thread(target=fenster_wunsch, daemon=True).start()
+
     if logo:
         webview.start(icon=logo, func=rechtschreibung_ein)
     else:
@@ -127,6 +143,15 @@ def _mit_gtk(url, titel):
     from gi.repository import GLib
     GLib.timeout_add_seconds(2, lambda: (fenster.set_keep_above(False), False)[1])
 
+    def fenster_wunsch(*_):
+        # Ein zweiter Start hat geklopft: dieses Fenster nach vorn holen.
+        if server.fenster_abholen():
+            fenster.deiconify()
+            fenster.present()
+        return True                     # alle 250 ms weiter hinschauen
+
+    GLib.timeout_add(250, fenster_wunsch)
+
     def tastenkürzel(widget, event):
         # F5 aktualisiert, Strg+Q beendet
         from gi.repository import Gdk
@@ -157,6 +182,66 @@ def _warte_auf_remote(url, sekunden=15):
     return False
 
 
+def _fenster_vorholen(pid=None):
+    """Zweiter Weg ueber den Fenstermanager. Scheitern ist erlaubt."""
+    if pfade.WINDOWS:
+        return
+    import subprocess
+    for befehl in (["wmctrl", "-a", "Smartys Himalaya GUI"],
+                   ["xdotool", "search", "--name", "Smartys Himalaya",
+                    "windowactivate", "--sync"]):
+        try:
+            if subprocess.run(befehl, capture_output=True,
+                              timeout=4).returncode == 0:
+                return
+        except Exception:  # noqa: BLE001 — Werkzeug fehlt, Signal reicht
+            continue
+
+
+def _bereits_offen(port):
+    """Eine Instanz genug.
+
+    Antwortet auf dem Port schon unsere Oberflaeche, rueckt deren Fenster nach
+    vorn und dieser Start endet ohne eigenes Fenster. Ein zweites Fenster ware
+    kein Gewinn: beide rufen gleichzeitig dasselbe himalaya auf, und seit dem
+    zweiten werden die Mails nicht mehr gelesen.
+    """
+    import json
+    import urllib.request
+    grund = f"http://127.0.0.1:{port}"
+    try:
+        with urllib.request.urlopen(grund + "/api/instanz", timeout=2) as antwort:
+            daten = json.loads(antwort.read().decode("utf-8"))
+    except Exception:  # noqa: BLE001 — vielleicht ein aelterer Stand ohne die Route
+        try:
+            seite = urllib.request.urlopen(grund + "/", timeout=2).read(4096)
+        except Exception:  # noqa: BLE001 — nichts antwortet, Port ist frei
+            return False
+        if b"Smartys Himalaya" not in seite:
+            print(f"Port {port} ist von einem anderen Programm belegt.",
+                  file=sys.stderr)
+            return True
+        print("Es laeuft schon eine aeltere Oberflaeche auf diesem Port — "
+              "das Fenster wird nach vorn geholt. Bitte diese Version "
+              "aktualisieren.")
+        _fenster_vorholen(None)
+        return True
+    if daten.get("app") != "smartys-himalaya-gui":
+        print(f"Port {port} ist von einem anderen Programm belegt.",
+              file=sys.stderr)
+        return True
+    try:
+        urllib.request.urlopen(urllib.request.Request(
+            grund + "/api/fenster", data=b"{}", method="POST"),
+            timeout=2).read()
+    except Exception:  # noqa: BLE001 — Fenstermanager versucht es trotzdem
+        pass
+    print(f"Die Oberflaeche laeuft bereits (Prozess {daten.get('pid', '?')}) — "
+          "das Fenster wird nach vorn geholt.")
+    _fenster_vorholen(daten.get("pid"))
+    return True
+
+
 def starten(port=8771):
     titel = "Smartys Himalaya GUI"
 
@@ -178,6 +263,8 @@ def starten(port=8771):
             return 1
     else:
         url = f"http://127.0.0.1:{port}/"
+        if _bereits_offen(port):
+            return 0
         if not _server_starten(port):
             print(f"Der interne Server antwortet nicht auf Port {port}.",
                   file=sys.stderr)
